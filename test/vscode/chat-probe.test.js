@@ -16,6 +16,29 @@ function runProbe(source, pristineSource = source) {
 }
 
 test.each([
+  ['helper', 'function container(){return document.querySelector("#root")}', 'container()'],
+  ['nested helper', 'function inner(){return document.querySelector("#root")}function outer(){return inner()}', 'outer()'],
+  ['DOM alias', 'const container=document.querySelector("#root");', 'container'],
+  ['different element id', '', 'document.querySelector("#app")'],
+  ['getElementById', '', 'document.getElementById("app")'],
+  ['computed root API', 'function container(){return document.querySelector("#root")}', 'container()'],
+])('bootstrap discovery is independent of root lookup: %s', (name, prefix, container) => {
+  const mount = `Dom${name === 'computed root API' ? '["createRoot"]' : '.createRoot'}(${container}).render(jsx(App,{}));`;
+  const source = current + prefix + bootstrap.slice(0, bootstrap.indexOf('Dom.createRoot')) + mount;
+  const context = { window: {}, Dom: { createRoot(node) { return { render(element) { context.mounted = element; } }; } },
+    jsx(type, props) { return { type, props }; }, App: {}, document: { querySelector() { return {}; }, getElementById() { return {}; } } };
+  vm.runInNewContext(chatProbe(source), context);
+  expect(context.mounted.type).toBe(context.App);
+});
+
+test('container helpers run once and retain their upstream side effects', () => {
+  const source = current + 'window.lookups=0;function container(){window.lookups++;return document.querySelector("#root")}' +
+    bootstrap.replace("document.querySelector('#root')", 'container()');
+  const c = runProbe(source);
+  expect(c.window.lookups).toBe(1);
+});
+
+test.each([
   'comms={connection:{value:{config:{value:{experimentGates:{math:DECISION}}}}}};get mathRenderingEnabled(){return this.comms.connection.value.config.value.experimentGates.math}',
   'rowState={value:{math:DECISION}};get mathRenderingEnabled(){return this.rowState.value.math}',
   'renamed={deep:{flag:DECISION}};get mathRenderingEnabled(){return this.renamed.deep.flag}',

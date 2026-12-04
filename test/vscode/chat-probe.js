@@ -40,9 +40,10 @@ function chatProbe(source, pristineSource = source) {
     if (node.type === 'CallExpression' && key(node.callee.property) === 'render') {
       const mount = node.callee.object;
       if (mount?.type === 'CallExpression' && key(mount.callee.property) === 'createRoot' &&
-          mount.arguments[0]?.type === 'CallExpression' &&
-          mount.arguments[0].arguments.some(a => a.value === '#root' || a.value === 'root') &&
+          mount.arguments.length >= 1 &&
           node.arguments[0]?.type === 'CallExpression') {
+        // The container may come from any upstream helper or DOM lookup. Only
+        // the createRoot(...).render(JSX(...)) relationship identifies factories.
         mounts.push({ createRoot: source.slice(mount.callee.start, mount.callee.end),
           jsx: source.slice(node.arguments[0].callee.start, node.arguments[0].callee.end) });
       }
