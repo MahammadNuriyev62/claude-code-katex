@@ -54,4 +54,12 @@ $$\begin{pmatrix}1&2\\3&4\end{pmatrix}$$
 
 End of examples.`;
 
-module.exports = { cases, interaction };
+const streamingTable = {
+  settled: '| Row | Formula |\n|---|---|\n| Stable | $|x|$ |\n',
+  partial: R`| Arriving | $\|y`,
+  arriving: R`| Arriving | $\|y\|$ and $76$ |`,
+  settledTex: ['|x|'],
+  tex: ['|x|', R`\|y\|`, '76'],
+};
+
+module.exports = { cases, interaction, streamingTable };

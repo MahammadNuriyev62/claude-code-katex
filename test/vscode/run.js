@@ -10,7 +10,7 @@ const { spawn, execFileSync } = require('child_process');
 const { chromium } = require('playwright');
 const { downloadAndUnzipVSCode, resolveCliArgsFromVSCodeExecutablePath } = require('@vscode/test-electron');
 const { chatProbe, PROBE_MARKER } = require('./chat-probe');
-const { cases, interaction } = require('./cases');
+const { cases, interaction, streamingTable } = require('./cases');
 
 const repo = path.resolve(__dirname, '../..');
 const out = path.resolve(process.env.TEST_RESULTS_DIR || path.join(repo, 'test-results/vscode'));
@@ -161,13 +161,36 @@ async function upstream(temp) {
     }
     report.phase = 'chat-rendering';
     for (const test of cases) for (const streaming of [undefined, 'allText']) {
-      const s = await render(test.markdown, streaming);
-      check(!s.crashed && !s.errors && s.count === test.count && (!test.tables || s.tables === test.tables) &&
+      // These assertions require the whole fixture. A blank line settles its
+      // last block while streaming; upstream may buffer an unfinished last row.
+      const s = await render(streaming ? test.markdown + '\n\n' : test.markdown, streaming);
+      const passed = !s.crashed && !s.errors && s.count === test.count && (!test.tables || s.tables === test.tables) &&
         (!test.cells || s.cells.every(n => n === test.cells)) && (!test.tex || JSON.stringify(s.tex) === JSON.stringify(test.tex)) &&
-        (!test.text || test.text.every(t => s.text.includes(t))) && (!test.code || s.code.includes(test.code)),
-      `${test.name} (${streaming || 'complete'})`, s);
+        (!test.text || test.text.every(t => s.text.includes(t))) && (!test.code || s.code.includes(test.code));
+      check(passed, `${test.name} (${streaming || 'complete'})`, s);
       if (!streaming) await page.screenshot({ path: path.join(out, test.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase() + '.png') });
-      if (s.crashed) await page.screenshot({ path: path.join(out, 'chat-render-failure.png') });
+      if (!passed) await page.screenshot({ path: path.join(out, test.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase() + `-${streaming || 'complete'}-failure.png`) });
+    }
+    const table = streamingTable.settled + streamingTable.arriving;
+    for (const stage of [
+      { name: 'partial-row', content: streamingTable.settled + streamingTable.partial, mode: 'allText' },
+      { name: 'pending-row', content: table, mode: 'allText' },
+      { name: 'settled-row', content: table + '\n', mode: 'allText', complete: true },
+      { name: 'settled-block', content: table + '\n\n', mode: 'settledBlocks', complete: true },
+      { name: 'complete', content: table, complete: true },
+    ]) {
+      const s = await render(stage.content, stage.mode);
+      // An active last row can be buffered or shown. Already settled math must
+      // survive, and every row/equation must appear once settled or completed.
+      const tex = stage.complete ? streamingTable.tex : streamingTable.settledTex;
+      const passed = !s.crashed && !s.errors && !/[\uE002-\uF8FF]/.test(s.text) &&
+        s.tables === 1 && s.cells.every(n => n === 2) && s.text.includes('Stable') &&
+        (stage.complete ? s.cells.length === 2 && s.count === 3 && s.text.includes('Arriving') &&
+          JSON.stringify(s.tex) === JSON.stringify(tex) :
+          s.cells.length >= 1 && s.cells.length <= 2 && s.count >= 1 && s.count <= 3 &&
+          JSON.stringify(s.tex.slice(0, tex.length)) === JSON.stringify(tex));
+      check(passed, 'streaming table preserves settled math: ' + stage.name, s);
+      await page.screenshot({ path: path.join(out, 'streaming-table-' + stage.name + '.png') });
     }
     for (const test of [cases[4], cases.find(test => test.tex)]) {
       const stream = test.markdown;
